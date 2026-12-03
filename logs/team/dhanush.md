@@ -262,8 +262,9 @@
 ### Work completed
 - **Google Drive Multi-Split Dataset Ingestion (`gdown` + Auto-Format Converter)**:
   - Implemented `ingest_extracted_split` and `download_and_prepare_gdrive_dataset` in `ai/src/dataset_utils.py`.
+  - Added automatic HTTPS mirror fallback (Ultralytics VisDrone release assets) whenever Google Drive hits its 24h per-file download quota (`FileURLRetrievalError`).
   - Added auto-detection and conversion for VisDrone CSV (`annotations/*.txt`), YOLO Darknet, and COCO JSON annotations into the canonical 6-class gate schema (`person`, `bicycle`, `car`, `motorcycle`, `bus`, `truck`).
-  - Pre-wired the user's shared Google Drive `train`, `val`, and `testdev` dataset IDs into `ai/notebooks/03_custom_training.ipynb` with negative background sampling.
+  - Pre-wired the user's shared Google Drive `train`, `val`, and `testdev` dataset IDs into `ai/notebooks/03_custom_training.ipynb` with negative background sampling and `git pull` repo sync.
 - **Custom 6-Class Model Inference & Auto-Load Fixes**:
   - Fixed a critical class-mapping bug in `ai/src/inference.py` (`GateObjectDetector`) where custom 6-class weights (`5: truck`) would have been misrouted through `COCO_TO_GATE_MAP` (`5: bus`).
   - Updated `backend/app/core/config.py` (`_resolve_default_model_path`) so `ai/models/gate_yolov8n.pt` is automatically detected and loaded on startup once downloaded from Colab.
