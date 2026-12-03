@@ -589,14 +589,24 @@ def ingest_extracted_split(
 def download_and_prepare_gdrive_dataset(
     drive_ids: Dict[str, Optional[str]],
     output_root: str,
-    include_background_negatives: bool = True
+    include_background_negatives: bool = True,
+    fallback_urls: Optional[Dict[str, str]] = None
 ) -> str:
     """
-    Downloads split archives from Google Drive (via gdown), unpacks them,
-    auto-detects & converts annotations (VisDrone, YOLO, or COCO) into the
-    6-class gate monitoring YOLO schema, and writes data.yaml.
+    Downloads split archives from Google Drive (via gdown) with automatic
+    fallback to quota-free HTTPS mirrors (e.g., Ultralytics VisDrone assets)
+    when Google Drive hits its 24h per-file download quota. Auto-detects and
+    converts VisDrone, YOLO, or COCO annotations into the 6-class gate schema.
     """
-    import gdown
+    import urllib.request
+    import zipfile
+
+    default_mirrors = {
+        "train": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-train.zip",
+        "val": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-val.zip",
+        "test": "https://github.com/ultralytics/assets/releases/download/v0.0.0/VisDrone2019-DET-test-dev.zip",
+    }
+    mirrors = fallback_urls if fallback_urls is not None else default_mirrors
 
     raw_dir = os.path.join(output_root, "_downloads")
     extract_base = os.path.join(output_root, "_unpacked")
@@ -610,15 +620,33 @@ def download_and_prepare_gdrive_dataset(
         os.makedirs(os.path.join(labels_dir, split_name), exist_ok=True)
 
         file_id = drive_ids.get(split_name)
-        if not file_id:
+        mirror_url = mirrors.get(split_name)
+        if not file_id and not mirror_url:
             continue
 
-        archive_path = os.path.join(raw_dir, f"{split_name}_archive")
-        downloaded = gdown.download(id=file_id, output=archive_path, quiet=False, fuzzy=True)
+        archive_path = os.path.join(raw_dir, f"{split_name}_archive.zip")
+        downloaded: Optional[str] = None
+
+        if file_id:
+            try:
+                import gdown
+                downloaded = gdown.download(id=file_id, output=archive_path, quiet=False, fuzzy=True)
+            except Exception as exc:
+                print(
+                    f"[WARNING] Google Drive download failed for '{split_name}' "
+                    f"(ID: {file_id}): {exc}"
+                )
+                downloaded = None
+
+        if (not downloaded or not os.path.exists(downloaded)) and mirror_url:
+            print(f"[INFO] Falling back to quota-free mirror for '{split_name}': {mirror_url}")
+            urllib.request.urlretrieve(mirror_url, archive_path)
+            downloaded = archive_path
+
         if not downloaded or not os.path.exists(downloaded):
             raise RuntimeError(
-                f"Failed to download '{split_name}' dataset (Drive ID: {file_id}). "
-                "Verify the Google Drive link sharing is set to 'Anyone with the link'."
+                f"Failed to download '{split_name}' dataset from both Google Drive "
+                f"(ID: {file_id}) and mirror ({mirror_url})."
             )
 
         split_extract_dir = os.path.join(extract_base, split_name)
@@ -626,7 +654,6 @@ def download_and_prepare_gdrive_dataset(
         try:
             shutil.unpack_archive(downloaded, split_extract_dir)
         except shutil.ReadError:
-            import zipfile
             with zipfile.ZipFile(downloaded, "r") as zf:
                 zf.extractall(split_extract_dir)
 
@@ -640,6 +667,11 @@ def download_and_prepare_gdrive_dataset(
             f"images={stats['images_copied']}, boxes={stats['boxes_written']}"
         )
 
+        # Free disk space in Colab after extracting & ingesting split
+        shutil.rmtree(split_extract_dir, ignore_errors=True)
+        if os.path.exists(downloaded):
+            os.remove(downloaded)
+
     if include_background_negatives:
         _add_background_negatives(images_dir, labels_dir, count_per_split=15)
 
@@ -649,7 +681,7 @@ def download_and_prepare_gdrive_dataset(
         dataset_root=os.path.abspath(output_root).replace("\\", "/"),
         train_rel="images/train",
         val_rel="images/val",
-        test_rel="images/test" if drive_ids.get("test") else "images/val"
+        test_rel="images/test" if (drive_ids.get("test") or mirrors.get("test")) else "images/val"
     )
     return yaml_path
 

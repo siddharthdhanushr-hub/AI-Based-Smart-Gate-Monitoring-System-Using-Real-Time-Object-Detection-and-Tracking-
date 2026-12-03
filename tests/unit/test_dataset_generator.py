@@ -9,10 +9,60 @@ import pytest
 import yaml
 
 from ai.src.dataset_utils import (
+    download_and_prepare_gdrive_dataset,
     ingest_extracted_split,
     prepare_colab_surveillance_dataset,
     validate_yolo_labels,
 )
+
+
+def test_download_fallback_when_gdrive_quota_fails(monkeypatch):
+    import zipfile
+    import cv2
+    import numpy as np
+    import urllib.request
+
+    with tempfile.TemporaryDirectory() as work_dir, tempfile.TemporaryDirectory() as out_dir:
+        # Build a tiny local zip mimicking a mirror download
+        zip_src = os.path.join(work_dir, "src")
+        os.makedirs(os.path.join(zip_src, "images"))
+        os.makedirs(os.path.join(zip_src, "annotations"))
+        cv2.imwrite(os.path.join(zip_src, "images", "img1.jpg"), np.zeros((100, 100, 3), dtype=np.uint8))
+        with open(os.path.join(zip_src, "annotations", "img1.txt"), "w", encoding="utf-8") as f:
+            f.write("10,10,30,40,1,4,0,0\n")  # VisDrone cat 4 (car) -> gate class 2
+
+        sample_zip = os.path.join(work_dir, "VisDrone2019-DET-train.zip")
+        with zipfile.ZipFile(sample_zip, "w") as zf:
+            zf.write(os.path.join(zip_src, "images", "img1.jpg"), "images/img1.jpg")
+            zf.write(os.path.join(zip_src, "annotations", "img1.txt"), "annotations/img1.txt")
+
+        # Simulate gdown raising FileURLRetrievalError (Google Drive quota exceeded)
+        import sys
+        import types
+        def _fail_gdown(*args, **kwargs):
+            raise RuntimeError("Too many users have viewed or downloaded this file recently")
+        monkeypatch.setitem(sys.modules, "gdown", types.SimpleNamespace(download=_fail_gdown))
+
+        # Simulate mirror urlretrieve copying our local test zip
+        def _fake_urlretrieve(url, filename):
+            shutil.copy2(sample_zip, filename)
+            return filename, None
+        monkeypatch.setattr(urllib.request, "urlretrieve", _fake_urlretrieve)
+
+        yaml_path = download_and_prepare_gdrive_dataset(
+            drive_ids={"train": "fake_id", "val": "fake_id", "test": None},
+            output_root=out_dir,
+            include_background_negatives=False,
+            fallback_urls={"train": "https://mirror.local/train.zip", "val": "https://mirror.local/val.zip"},
+        )
+        assert os.path.exists(yaml_path)
+        stats = validate_yolo_labels(
+            os.path.join(out_dir, "images", "train"),
+            os.path.join(out_dir, "labels", "train"),
+            num_classes=6,
+        )
+        assert stats["valid_images"] == 1
+        assert stats["boxes_per_class"][2] == 1
 
 
 def test_ingest_extracted_split_visdrone_and_yolo():
