@@ -115,6 +115,14 @@ class GateObjectDetector:
         self.model_name = model_name
         self.fallback_reason = fallback_reason
 
+        model_names = getattr(yolo_model, "names", None)
+        self.is_custom_gate_model = (
+            isinstance(model_names, dict)
+            and len(model_names) == len(GATE_CLASSES)
+            and str(model_names.get(4, "")).lower() == "bus"
+            and str(model_names.get(5, "")).lower() == "truck"
+        )
+
     def _detect_synthetic_fallback(self, frame: np.ndarray) -> List[Dict[str, Any]]:
         """
         Lightweight fallback detector for synthetic simulation and sample gate video
@@ -183,11 +191,14 @@ class GateObjectDetector:
                     class_id: Optional[int] = None
                     class_name: Optional[str] = None
 
-                    if raw_cls in COCO_TO_GATE_MAP:
+                    if self.is_custom_gate_model:
+                        if raw_cls in GATE_CLASSES:
+                            class_id = raw_cls
+                            class_name = GATE_CLASSES[raw_cls]
+                        else:
+                            continue
+                    elif raw_cls in COCO_TO_GATE_MAP:
                         class_id, class_name = COCO_TO_GATE_MAP[raw_cls]
-                    elif raw_cls in GATE_CLASSES:
-                        class_id = raw_cls
-                        class_name = GATE_CLASSES[raw_cls]
                     else:
                         continue
 

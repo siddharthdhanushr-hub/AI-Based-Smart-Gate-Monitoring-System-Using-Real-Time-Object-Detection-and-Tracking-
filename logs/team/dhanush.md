@@ -253,5 +253,37 @@
 
 ### Git
 - Branch: `feature/dhanush-ai-backend`
-- PR: Colab Turnkey Training & Negative Background Generator
+- PR: Colab Turnkey Training & Negative Background Generator (Merged PR #8)
+
+---
+
+## Date: 2026-12-03
+
+### Work completed
+- **Google Drive Multi-Split Dataset Ingestion (`gdown` + Auto-Format Converter)**:
+  - Implemented `ingest_extracted_split` and `download_and_prepare_gdrive_dataset` in `ai/src/dataset_utils.py`.
+  - Added auto-detection and conversion for VisDrone CSV (`annotations/*.txt`), YOLO Darknet, and COCO JSON annotations into the canonical 6-class gate schema (`person`, `bicycle`, `car`, `motorcycle`, `bus`, `truck`).
+  - Pre-wired the user's shared Google Drive `train`, `val`, and `testdev` dataset IDs into `ai/notebooks/03_custom_training.ipynb` with negative background sampling.
+- **Custom 6-Class Model Inference & Auto-Load Fixes**:
+  - Fixed a critical class-mapping bug in `ai/src/inference.py` (`GateObjectDetector`) where custom 6-class weights (`5: truck`) would have been misrouted through `COCO_TO_GATE_MAP` (`5: bus`).
+  - Updated `backend/app/core/config.py` (`_resolve_default_model_path`) so `ai/models/gate_yolov8n.pt` is automatically detected and loaded on startup once downloaded from Colab.
+- **Unit Tests**:
+  - Added `test_ingest_extracted_split_visdrone_and_yolo` in `tests/unit/test_dataset_generator.py`.
+  - Added `test_custom_6_class_mapping_distinguishes_truck_and_bus` in `tests/unit/test_model_loading.py`.
+
+### Files created/modified
+- `ai/src/dataset_utils.py`
+- `ai/notebooks/03_custom_training.ipynb`
+- `ai/src/inference.py`
+- `backend/app/core/config.py`
+- `tests/unit/test_dataset_generator.py`
+- `tests/unit/test_model_loading.py`
+- `logs/team/dhanush.md`
+
+### Tests performed
+- `pytest tests/ -v`: 43 passed in 8.29s (100% passing).
+
+### Git
+- Branch: `feature/dhanush-ai-backend`
+
 

@@ -8,6 +8,16 @@ import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _resolve_default_model_path() -> str:
+    env_path = os.getenv("GATE_MODEL_PATH")
+    if env_path:
+        return env_path
+    custom_weights = os.path.join("ai", "models", "gate_yolov8n.pt")
+    if os.path.exists(custom_weights):
+        return custom_weights
+    return "yolov8n.pt"
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "AI-Based Smart Gate Monitoring System"
     VERSION: str = "1.0.0"
@@ -17,7 +27,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = os.getenv("GATE_DATABASE_URL", "sqlite:///backend/app/gate_monitoring.db")
     
     # AI & Model Inference
-    MODEL_PATH: str = os.getenv("GATE_MODEL_PATH", "yolov8n.pt")
+    MODEL_PATH: str = _resolve_default_model_path()
     CONFIDENCE_THRESHOLD: float = 0.40
     IOU_THRESHOLD: float = 0.50
     INFERENCE_DEVICE: str = os.getenv("GATE_INFERENCE_DEVICE", "cpu")

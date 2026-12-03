@@ -304,28 +304,7 @@ def prepare_colab_surveillance_dataset(
 
     # Generate negative background samples (empty labels) to suppress false positives
     if include_background_negatives:
-        for split_name in ["train", "val"]:
-            for bg_idx in range(4):
-                bg_name = f"bg_negative_scene_{split_name}_{bg_idx}.jpg"
-                bg_img_path = os.path.join(images_dir, split_name, bg_name)
-                bg_lbl_path = os.path.join(labels_dir, split_name, f"bg_negative_scene_{split_name}_{bg_idx}.txt")
-
-                # Generate synthetic neutral background (wall/ceiling/road tones)
-                h, w = 480, 640
-                if bg_idx % 2 == 0:
-                    # Indoor ceiling / room gradient
-                    bg_img = np.full((h, w, 3), 220, dtype=np.uint8)
-                    cv2.circle(bg_img, (320, 240), 100, (180, 180, 180), -1)
-                else:
-                    # Outdoor asphalt / pavement texture
-                    bg_img = np.full((h, w, 3), 90, dtype=np.uint8)
-                    noise = np.random.normal(0, 15, (h, w, 3)).astype(np.int16)
-                    bg_img = np.clip(bg_img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
-
-                cv2.imwrite(bg_img_path, bg_img)
-                # In YOLO format, a 0-byte label file indicates an empty background image with NO objects
-                with open(bg_lbl_path, "w", encoding="utf-8") as lf:
-                    lf.write("")
+        _add_background_negatives(images_dir, labels_dir, count_per_split=4)
 
     yaml_path = os.path.join(output_root, "data.yaml")
     create_data_yaml(
@@ -337,4 +316,341 @@ def prepare_colab_surveillance_dataset(
     )
 
     return yaml_path
+
+
+def _add_background_negatives(
+    images_dir: str,
+    labels_dir: str,
+    count_per_split: int = 4
+) -> None:
+    """Generates neutral indoor/road background frames with 0-byte labels."""
+    import cv2
+    import numpy as np
+
+    for split_name in ["train", "val"]:
+        split_img_dir = os.path.join(images_dir, split_name)
+        split_lbl_dir = os.path.join(labels_dir, split_name)
+        os.makedirs(split_img_dir, exist_ok=True)
+        os.makedirs(split_lbl_dir, exist_ok=True)
+
+        for bg_idx in range(count_per_split):
+            bg_name = f"bg_negative_scene_{split_name}_{bg_idx}.jpg"
+            bg_img_path = os.path.join(split_img_dir, bg_name)
+            bg_lbl_path = os.path.join(split_lbl_dir, f"bg_negative_scene_{split_name}_{bg_idx}.txt")
+
+            h, w = 480, 640
+            if bg_idx % 2 == 0:
+                bg_img = np.full((h, w, 3), 220, dtype=np.uint8)
+                cv2.circle(bg_img, (320, 240), 100, (180, 180, 180), -1)
+            else:
+                bg_img = np.full((h, w, 3), 90, dtype=np.uint8)
+                noise = np.random.normal(0, 15, (h, w, 3)).astype(np.int16)
+                bg_img = np.clip(bg_img.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+            cv2.imwrite(bg_img_path, bg_img)
+            with open(bg_lbl_path, "w", encoding="utf-8") as lf:
+                lf.write("")
+
+
+# Canonical name -> gate class id mapping (0: person, 1: bicycle, 2: car, 3: motorcycle, 4: bus, 5: truck)
+_NAME_TO_GATE_ID: Dict[str, int] = {
+    "person": 0,
+    "pedestrian": 0,
+    "people": 0,
+    "bicycle": 1,
+    "bike": 1,
+    "car": 2,
+    "van": 2,
+    "sedan": 2,
+    "suv": 2,
+    "motorcycle": 3,
+    "motorbike": 3,
+    "motor": 3,
+    "tricycle": 3,
+    "awning-tricycle": 3,
+    "bus": 4,
+    "truck": 5,
+    "lorry": 5,
+    "pickup": 5,
+}
+
+# VisDrone2019-DET integer class ID -> gate class ID
+_VISDRONE_TO_GATE_ID: Dict[int, int] = {
+    1: 0,   # pedestrian -> person
+    2: 0,   # people -> person
+    3: 1,   # bicycle -> bicycle
+    4: 2,   # car -> car
+    5: 2,   # van -> car
+    6: 5,   # truck -> truck
+    7: 3,   # tricycle -> motorcycle
+    8: 3,   # awning-tricycle -> motorcycle
+    9: 4,   # bus -> bus
+    10: 3,  # motor -> motorcycle
+}
+
+
+def _clamp_norm(val: float) -> float:
+    return max(0.0, min(1.0, float(val)))
+
+
+def _load_source_class_map(source_dir: str) -> Optional[Dict[int, int]]:
+    """Builds a source_id -> gate_id mapping if data.yaml or classes.txt exists."""
+    for root, _, files in os.walk(source_dir):
+        if "data.yaml" in files:
+            try:
+                with open(os.path.join(root, "data.yaml"), "r", encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f) or {}
+                names = cfg.get("names")
+                if isinstance(names, list):
+                    names = {idx: n for idx, n in enumerate(names)}
+                if isinstance(names, dict):
+                    mapping: Dict[int, int] = {}
+                    for k, v in names.items():
+                        key = str(v).strip().lower()
+                        if key in _NAME_TO_GATE_ID:
+                            mapping[int(k)] = _NAME_TO_GATE_ID[key]
+                    if mapping:
+                        return mapping
+            except Exception:
+                pass
+        if "classes.txt" in files:
+            try:
+                with open(os.path.join(root, "classes.txt"), "r", encoding="utf-8") as f:
+                    lines = [ln.strip().lower() for ln in f if ln.strip()]
+                mapping = {idx: _NAME_TO_GATE_ID[name] for idx, name in enumerate(lines) if name in _NAME_TO_GATE_ID}
+                if mapping:
+                    return mapping
+            except Exception:
+                pass
+    return None
+
+
+def ingest_extracted_split(
+    source_dir: str,
+    images_out_dir: str,
+    labels_out_dir: str
+) -> Dict[str, Any]:
+    """
+    Converts an unpacked dataset directory (VisDrone CSV, YOLO Darknet, or COCO JSON)
+    into normalized 6-class YOLO gate format under images_out_dir and labels_out_dir.
+    """
+    import json
+    import cv2
+
+    os.makedirs(images_out_dir, exist_ok=True)
+    os.makedirs(labels_out_dir, exist_ok=True)
+
+    image_exts = {".jpg", ".jpeg", ".png"}
+    image_files: List[str] = []
+    txt_by_stem: Dict[str, str] = {}
+    coco_json_paths: List[str] = []
+
+    for root, _, files in os.walk(source_dir):
+        for fname in files:
+            ext = os.path.splitext(fname)[1].lower()
+            fpath = os.path.join(root, fname)
+            if ext in image_exts:
+                image_files.append(fpath)
+            elif ext == ".txt" and fname.lower() not in {"classes.txt", "readme.txt"}:
+                stem = os.path.splitext(fname)[0]
+                txt_by_stem[stem] = fpath
+            elif ext == ".json":
+                coco_json_paths.append(fpath)
+
+    # Try COCO JSON first if present
+    coco_boxes_by_filename: Dict[str, List[str]] = {}
+    detected_format = "unlabeled"
+    for json_path in coco_json_paths:
+        try:
+            with open(json_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or "images" not in data or "annotations" not in data:
+                continue
+            cat_map: Dict[int, int] = {}
+            for cat in data.get("categories", []):
+                cname = str(cat.get("name", "")).strip().lower()
+                if cname in _NAME_TO_GATE_ID:
+                    cat_map[int(cat["id"])] = _NAME_TO_GATE_ID[cname]
+            img_info = {int(im["id"]): im for im in data.get("images", [])}
+            for ann in data.get("annotations", []):
+                cid = int(ann.get("category_id", -1))
+                if cid not in cat_map:
+                    continue
+                im = img_info.get(int(ann.get("image_id", -1)))
+                if not im:
+                    continue
+                iw = float(im.get("width", 0))
+                ih = float(im.get("height", 0))
+                bbox = ann.get("bbox", [])
+                if iw <= 0 or ih <= 0 or len(bbox) != 4:
+                    continue
+                x, y, bw, bh = map(float, bbox)
+                if bw <= 1 or bh <= 1:
+                    continue
+                xc = _clamp_norm((x + bw / 2.0) / iw)
+                yc = _clamp_norm((y + bh / 2.0) / ih)
+                wn = _clamp_norm(bw / iw)
+                hn = _clamp_norm(bh / ih)
+                fname_key = os.path.basename(str(im.get("file_name", "")))
+                coco_boxes_by_filename.setdefault(fname_key, []).append(
+                    f"{cat_map[cid]} {xc:.6f} {yc:.6f} {wn:.6f} {hn:.6f}"
+                )
+            if coco_boxes_by_filename:
+                detected_format = "coco"
+                break
+        except Exception:
+            continue
+
+    source_class_map = _load_source_class_map(source_dir)
+    images_copied = 0
+    boxes_written = 0
+
+    for img_path in sorted(image_files):
+        fname = os.path.basename(img_path)
+        stem = os.path.splitext(fname)[0]
+        dest_img = os.path.join(images_out_dir, fname)
+        shutil.copy2(img_path, dest_img)
+        images_copied += 1
+
+        out_lines: List[str] = []
+        if detected_format == "coco":
+            out_lines = coco_boxes_by_filename.get(fname, [])
+        elif stem in txt_by_stem:
+            lbl_src = txt_by_stem[stem]
+            with open(lbl_src, "r", encoding="utf-8") as lf:
+                raw_lines = [ln.strip() for ln in lf if ln.strip()]
+
+            img_dims: Optional[Tuple[int, int]] = None
+            for line in raw_lines:
+                if "," in line:
+                    # VisDrone CSV: bbox_left,bbox_top,bbox_width,bbox_height,score,object_category,truncation,occlusion
+                    parts = [p.strip() for p in line.rstrip(",").split(",")]
+                    if len(parts) < 6:
+                        continue
+                    detected_format = "visdrone"
+                    try:
+                        bx, by, bw, bh = map(float, parts[:4])
+                        score = float(parts[4])
+                        cat = int(float(parts[5]))
+                    except ValueError:
+                        continue
+                    if score == 0 or cat not in _VISDRONE_TO_GATE_ID or bw <= 1 or bh <= 1:
+                        continue
+                    if img_dims is None:
+                        img = cv2.imread(img_path)
+                        if img is None:
+                            break
+                        img_dims = (img.shape[1], img.shape[0])
+                    iw, ih = img_dims
+                    if iw <= 0 or ih <= 0:
+                        continue
+                    xc = _clamp_norm((bx + bw / 2.0) / iw)
+                    yc = _clamp_norm((by + bh / 2.0) / ih)
+                    wn = _clamp_norm(bw / iw)
+                    hn = _clamp_norm(bh / ih)
+                    if wn <= 0 or hn <= 0:
+                        continue
+                    out_lines.append(f"{_VISDRONE_TO_GATE_ID[cat]} {xc:.6f} {yc:.6f} {wn:.6f} {hn:.6f}")
+                else:
+                    # YOLO Darknet format: cls xc yc w h
+                    parts = line.split()
+                    if len(parts) != 5:
+                        continue
+                    detected_format = "yolo"
+                    try:
+                        cls_id = int(float(parts[0]))
+                        xc, yc, wn, hn = map(float, parts[1:])
+                    except ValueError:
+                        continue
+                    if source_class_map is not None:
+                        if cls_id not in source_class_map:
+                            continue
+                        gate_cls = source_class_map[cls_id]
+                    elif 0 <= cls_id <= 5:
+                        gate_cls = cls_id
+                    else:
+                        continue
+                    out_lines.append(
+                        f"{gate_cls} {_clamp_norm(xc):.6f} {_clamp_norm(yc):.6f} {_clamp_norm(wn):.6f} {_clamp_norm(hn):.6f}"
+                    )
+
+        dest_lbl = os.path.join(labels_out_dir, f"{stem}.txt")
+        with open(dest_lbl, "w", encoding="utf-8") as out_f:
+            out_f.write("\n".join(out_lines) + ("\n" if out_lines else ""))
+        boxes_written += len(out_lines)
+
+    return {
+        "images_copied": images_copied,
+        "boxes_written": boxes_written,
+        "format_detected": detected_format,
+    }
+
+
+def download_and_prepare_gdrive_dataset(
+    drive_ids: Dict[str, Optional[str]],
+    output_root: str,
+    include_background_negatives: bool = True
+) -> str:
+    """
+    Downloads split archives from Google Drive (via gdown), unpacks them,
+    auto-detects & converts annotations (VisDrone, YOLO, or COCO) into the
+    6-class gate monitoring YOLO schema, and writes data.yaml.
+    """
+    import gdown
+
+    raw_dir = os.path.join(output_root, "_downloads")
+    extract_base = os.path.join(output_root, "_unpacked")
+    images_dir = os.path.join(output_root, "images")
+    labels_dir = os.path.join(output_root, "labels")
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(extract_base, exist_ok=True)
+
+    for split_name in ["train", "val", "test"]:
+        os.makedirs(os.path.join(images_dir, split_name), exist_ok=True)
+        os.makedirs(os.path.join(labels_dir, split_name), exist_ok=True)
+
+        file_id = drive_ids.get(split_name)
+        if not file_id:
+            continue
+
+        archive_path = os.path.join(raw_dir, f"{split_name}_archive")
+        downloaded = gdown.download(id=file_id, output=archive_path, quiet=False, fuzzy=True)
+        if not downloaded or not os.path.exists(downloaded):
+            raise RuntimeError(
+                f"Failed to download '{split_name}' dataset (Drive ID: {file_id}). "
+                "Verify the Google Drive link sharing is set to 'Anyone with the link'."
+            )
+
+        split_extract_dir = os.path.join(extract_base, split_name)
+        os.makedirs(split_extract_dir, exist_ok=True)
+        try:
+            shutil.unpack_archive(downloaded, split_extract_dir)
+        except shutil.ReadError:
+            import zipfile
+            with zipfile.ZipFile(downloaded, "r") as zf:
+                zf.extractall(split_extract_dir)
+
+        stats = ingest_extracted_split(
+            source_dir=split_extract_dir,
+            images_out_dir=os.path.join(images_dir, split_name),
+            labels_out_dir=os.path.join(labels_dir, split_name),
+        )
+        print(
+            f"[INFO] Split '{split_name}': format={stats['format_detected']}, "
+            f"images={stats['images_copied']}, boxes={stats['boxes_written']}"
+        )
+
+    if include_background_negatives:
+        _add_background_negatives(images_dir, labels_dir, count_per_split=15)
+
+    yaml_path = os.path.join(output_root, "data.yaml")
+    create_data_yaml(
+        output_path=yaml_path,
+        dataset_root=os.path.abspath(output_root).replace("\\", "/"),
+        train_rel="images/train",
+        val_rel="images/val",
+        test_rel="images/test" if drive_ids.get("test") else "images/val"
+    )
+    return yaml_path
+
 
