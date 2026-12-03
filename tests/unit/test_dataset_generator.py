@@ -8,7 +8,47 @@ import tempfile
 import pytest
 import yaml
 
-from ai.src.dataset_utils import prepare_colab_surveillance_dataset, validate_yolo_labels
+from ai.src.dataset_utils import (
+    ingest_extracted_split,
+    prepare_colab_surveillance_dataset,
+    validate_yolo_labels,
+)
+
+
+def test_ingest_extracted_split_visdrone_and_yolo():
+    import cv2
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as out_dir:
+        img_src = os.path.join(src_dir, "images")
+        ann_src = os.path.join(src_dir, "annotations")
+        os.makedirs(img_src)
+        os.makedirs(ann_src)
+
+        # Create a 200x100 dummy image
+        dummy = np.zeros((100, 200, 3), dtype=np.uint8)
+        cv2.imwrite(os.path.join(img_src, "frame001.jpg"), dummy)
+
+        # VisDrone format: left,top,width,height,score,category,trunc,occ
+        # cat 1=pedestrian (->0), cat 6=truck (->5), cat 9=bus (->4), cat 0=ignored (skipped)
+        with open(os.path.join(ann_src, "frame001.txt"), "w", encoding="utf-8") as f:
+            f.write("20,10,40,60,1,1,0,0\n")
+            f.write("80,20,100,50,1,6,0,0\n")
+            f.write("10,10,20,20,0,4,0,0\n")
+            f.write("5,5,10,10,1,0,0,0\n")
+
+        out_imgs = os.path.join(out_dir, "images")
+        out_lbls = os.path.join(out_dir, "labels")
+        stats = ingest_extracted_split(src_dir, out_imgs, out_lbls)
+
+        assert stats["format_detected"] == "visdrone"
+        assert stats["images_copied"] == 1
+        assert stats["boxes_written"] == 2
+
+        val_stats = validate_yolo_labels(out_imgs, out_lbls, num_classes=6)
+        assert val_stats["corrupted_labels"] == 0
+        assert val_stats["boxes_per_class"][0] == 1
+        assert val_stats["boxes_per_class"][5] == 1
 
 
 def test_prepare_colab_surveillance_dataset():
