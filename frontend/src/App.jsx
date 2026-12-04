@@ -42,6 +42,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  Upload,
   Users,
   VideoOff,
 } from 'lucide-react'
@@ -144,8 +145,8 @@ function App() {
           <ArrowRight size={15} />
         </div>
         <div className="sidebar-profile">
-          <div className="avatar">AG</div>
-          <div className="profile-copy"><strong>Amith Gowda</strong><small>Administrator</small></div>
+          <div className="avatar">GO</div>
+          <div className="profile-copy"><strong>Gate Operator</strong><small>Administrator</small></div>
           <MoreHorizontal size={18} className="profile-more" />
         </div>
       </aside>
@@ -170,8 +171,8 @@ function App() {
             </Link>
             <div className="topbar-divider" />
             <div className="topbar-user">
-              <div className="avatar avatar-small">AG</div>
-              <span><strong>Amith Gowda</strong><small>Admin</small></span>
+              <div className="avatar avatar-small">GO</div>
+              <span><strong>Gate Operator</strong><small>Admin</small></span>
               <ChevronDown size={15} />
             </div>
           </div>
@@ -253,7 +254,7 @@ function Dashboard({ monitoring, currentTime }) {
     <>
       <PageHeading
         eyebrow={currentTime.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
-        title="Welcome back, Amith"
+        title="Gate Monitoring Overview"
         description="Here's what's happening at your gates today."
         actions={<button className="button button-secondary" disabled={!summary} onClick={() => downloadCsv(`gatewatch-summary-${dateFileSuffix(currentTime)}.csv`, [['Metric', 'Value'], ...summaryRows])}><Download size={16} /> Export report</button>}
       />
@@ -388,6 +389,7 @@ function CameraFeed({ url, connected, large = false, onConnectionChange, emptyTi
 
 function LiveMonitoring({ monitoring }) {
   const [streamAttempt, setStreamAttempt] = useState(0)
+  const fileInputRef = useRef(null)
   const cameraFeedUrl = monitoring.isDemo || monitoring.isActive ? monitoring.cameraUrl : ''
   const canRetryStream = Boolean(monitoring.cameraUrl && (monitoring.isDemo || monitoring.isActive))
   const retryStream = () => {
@@ -412,23 +414,47 @@ function LiveMonitoring({ monitoring }) {
           <span className="health-state state-muted">Backend camera controls unavailable in demo mode</span>
         ) : (
           <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/*,.mp4,.avi,.mov,.mkv,.webm"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) {
+                  await monitoring.uploadVideo(file)
+                  setStreamAttempt((attempt) => attempt + 1)
+                }
+              }}
+            />
             <label className="select-button" title="Select Video Source">
               <select
                 aria-label="Camera Source"
                 value={monitoring.selectedSource || 'ai/dataset/sample_gate.mp4'}
                 onChange={(e) => {
                   const val = e.target.value
-                  const type = val.includes('.mp4') ? 'file' : val.includes('sim') ? 'simulation' : 'webcam'
+                  const type = val === '0' ? 'webcam' : 'file'
                   monitoring.switchSource(type, val)
                 }}
                 disabled={cameraActionPending}
               >
+                {monitoring.uploadedSources?.map((src) => (
+                  <option key={src.value} value={src.value}>{src.label}</option>
+                ))}
                 <option value="ai/dataset/sample_gate.mp4">Gate Video (sample_gate.mp4)</option>
                 <option value="0">Physical Webcam (Device 0)</option>
-                <option value="simulation">Synthetic Simulation</option>
               </select>
               <ChevronDown size={14} />
             </label>
+            <button
+              className="button button-secondary"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={cameraActionPending || monitoring.isUploadingVideo}
+              title="Upload a test video file (.mp4, .avi, .mov, .mkv)"
+            >
+              <Upload size={15} /> {monitoring.isUploadingVideo ? 'Uploading...' : 'Upload video'}
+            </button>
             <button className="button button-secondary" onClick={() => monitoring.isActive ? monitoring.stopMonitoring() : monitoring.startMonitoring(monitoring.selectedSource)} disabled={cameraActionPending}>
               <Radio size={15} /> {cameraActionLabel}
             </button>

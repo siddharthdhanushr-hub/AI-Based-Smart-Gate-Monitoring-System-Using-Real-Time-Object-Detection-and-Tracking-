@@ -229,9 +229,14 @@ class GateObjectDetector:
                     }
                     detections.append(detection_dict)
 
-        # If no neural detections found (e.g. running synthetic sample video or offline mock), run fallback
+        # Run contour fallback only in offline mock mode or on synthetic dark canvas videos (e.g. sample_gate.mp4),
+        # never on real camera feeds or uploaded real-world videos when no objects are present.
         if not detections:
-            detections = self._detect_synthetic_fallback(frame)
+            is_synthetic_canvas = self.model is None or float(
+                (np.abs(frame[:, :, 0].astype(np.int16) - 36) <= 4).mean()
+            ) > 0.65
+            if is_synthetic_canvas:
+                detections = self._detect_synthetic_fallback(frame)
 
         return detections
 
