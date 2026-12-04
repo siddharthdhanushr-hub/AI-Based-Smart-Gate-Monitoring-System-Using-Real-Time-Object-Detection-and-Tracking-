@@ -686,3 +686,186 @@ def download_and_prepare_gdrive_dataset(
     return yaml_path
 
 
+def ingest_visdrone_mot_split(
+    mot_root: str,
+    images_out_dir: str,
+    labels_out_dir: str,
+    frame_stride: int = 10
+) -> Dict[str, Any]:
+    """
+    Converts an extracted VisDrone2019-MOT split directory
+    (containing sequences/<seq>/*.jpg and annotations/<seq>.txt)
+    into flat YOLO Darknet images and labels with 6 canonical gate classes.
+    Uses frame_stride to prevent consecutive-frame redundancy and shrink upload size.
+    """
+    from PIL import Image
+
+    os.makedirs(images_out_dir, exist_ok=True)
+    os.makedirs(labels_out_dir, exist_ok=True)
+
+    # Locate sequences/ and annotations/ even if nested one level deeper
+    seq_root = os.path.join(mot_root, "sequences")
+    ann_root = os.path.join(mot_root, "annotations")
+    if not os.path.isdir(seq_root):
+        for entry in os.listdir(mot_root):
+            candidate_seq = os.path.join(mot_root, entry, "sequences")
+            candidate_ann = os.path.join(mot_root, entry, "annotations")
+            if os.path.isdir(candidate_seq) and os.path.isdir(candidate_ann):
+                seq_root = candidate_seq
+                ann_root = candidate_ann
+                break
+
+    if not os.path.isdir(seq_root) or not os.path.isdir(ann_root):
+        raise FileNotFoundError(
+            f"Expected 'sequences/' and 'annotations/' inside {mot_root}"
+        )
+
+    sequences_processed = 0
+    images_copied = 0
+    boxes_written = 0
+
+    for seq_name in sorted(os.listdir(seq_root)):
+        seq_dir = os.path.join(seq_root, seq_name)
+        ann_file = os.path.join(ann_root, f"{seq_name}.txt")
+        if not os.path.isdir(seq_dir) or not os.path.exists(ann_file):
+            continue
+
+        # Parse sequence annotation file:
+        # <frame_index>,<target_id>,<bbox_left>,<bbox_top>,<bbox_width>,<bbox_height>,<score>,<cat>,<trunc>,<occ>
+        boxes_by_frame: Dict[int, List[Tuple[float, float, float, float, int]]] = {}
+        with open(ann_file, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line:
+                    continue
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) < 8:
+                    continue
+                try:
+                    frame_idx = int(parts[0])
+                    bx, by, bw, bh = map(float, parts[2:6])
+                    score = float(parts[6])
+                    cat = int(float(parts[7]))
+                except ValueError:
+                    continue
+                if score == 0 or cat not in _VISDRONE_TO_GATE_ID or bw <= 1 or bh <= 1:
+                    continue
+                boxes_by_frame.setdefault(frame_idx, []).append(
+                    (bx, by, bw, bh, _VISDRONE_TO_GATE_ID[cat])
+                )
+
+        frame_files = sorted(
+            fn for fn in os.listdir(seq_dir)
+            if os.path.splitext(fn)[1].lower() in {".jpg", ".jpeg", ".png"}
+        )
+        if not frame_files:
+            continue
+
+        sequences_processed += 1
+        img_w, img_h = Image.open(os.path.join(seq_dir, frame_files[0])).size
+        if img_w <= 0 or img_h <= 0:
+            continue
+
+        for pos, fname in enumerate(frame_files):
+            if pos % max(1, frame_stride) != 0:
+                continue
+
+            stem = os.path.splitext(fname)[0]
+            try:
+                frame_num = int(stem)
+            except ValueError:
+                frame_num = pos + 1
+
+            src_img = os.path.join(seq_dir, fname)
+            out_stem = f"{seq_name}_{stem}"
+            shutil.copy2(src_img, os.path.join(images_out_dir, f"{out_stem}.jpg"))
+            images_copied += 1
+
+            yolo_lines: List[str] = []
+            for bx, by, bw, bh, gate_cls in boxes_by_frame.get(frame_num, []):
+                x1 = max(0.0, bx)
+                y1 = max(0.0, by)
+                x2 = min(float(img_w), bx + bw)
+                y2 = min(float(img_h), by + bh)
+                cw = x2 - x1
+                ch = y2 - y1
+                if cw <= 1.0 or ch <= 1.0:
+                    continue
+                xc = _clamp_norm((x1 + cw / 2.0) / img_w)
+                yc = _clamp_norm((y1 + ch / 2.0) / img_h)
+                wn = _clamp_norm(cw / img_w)
+                hn = _clamp_norm(ch / img_h)
+                if wn > 0 and hn > 0:
+                    yolo_lines.append(f"{gate_cls} {xc:.6f} {yc:.6f} {wn:.6f} {hn:.6f}")
+
+            with open(os.path.join(labels_out_dir, f"{out_stem}.txt"), "w", encoding="utf-8") as lf:
+                lf.write("\n".join(yolo_lines) + ("\n" if yolo_lines else ""))
+            boxes_written += len(yolo_lines)
+
+    return {
+        "sequences_processed": sequences_processed,
+        "images_copied": images_copied,
+        "boxes_written": boxes_written,
+    }
+
+
+def prepare_visdrone_mot_yolo_zip(
+    train_mot_dir: str,
+    val_mot_dir: str,
+    output_zip_path: str,
+    frame_stride: int = 10,
+    include_background_negatives: bool = True
+) -> Dict[str, Any]:
+    """
+    Converts extracted VisDrone2019-MOT train and val directories into a
+    compact, Colab-ready YOLO dataset zip archive with relative data.yaml.
+    """
+    import tempfile
+    import zipfile
+
+    with tempfile.TemporaryDirectory() as staging_dir:
+        images_dir = os.path.join(staging_dir, "images")
+        labels_dir = os.path.join(staging_dir, "labels")
+
+        train_stats = ingest_visdrone_mot_split(
+            mot_root=train_mot_dir,
+            images_out_dir=os.path.join(images_dir, "train"),
+            labels_out_dir=os.path.join(labels_dir, "train"),
+            frame_stride=frame_stride,
+        )
+        val_stats = ingest_visdrone_mot_split(
+            mot_root=val_mot_dir,
+            images_out_dir=os.path.join(images_dir, "val"),
+            labels_out_dir=os.path.join(labels_dir, "val"),
+            frame_stride=frame_stride,
+        )
+
+        if include_background_negatives:
+            _add_background_negatives(images_dir, labels_dir, count_per_split=15)
+
+        yaml_path = os.path.join(staging_dir, "data.yaml")
+        create_data_yaml(
+            output_path=yaml_path,
+            dataset_root=".",
+            train_rel="images/train",
+            val_rel="images/val",
+            test_rel="images/val",
+        )
+
+        os.makedirs(os.path.dirname(os.path.abspath(output_zip_path)), exist_ok=True)
+        with zipfile.ZipFile(output_zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+            for root, _, files in os.walk(staging_dir):
+                for fname in files:
+                    full_path = os.path.join(root, fname)
+                    rel_path = os.path.relpath(full_path, staging_dir)
+                    zf.write(full_path, rel_path)
+
+    return {
+        "output_zip": output_zip_path,
+        "zip_size_mb": round(os.path.getsize(output_zip_path) / (1024 * 1024), 1),
+        "train": train_stats,
+        "val": val_stats,
+    }
+
+
+

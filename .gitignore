@@ -78,6 +78,7 @@ ai/dataset/*.tar.gz
 *.sqlite
 *.sqlite3
 backend/app/gate_monitoring.db
+uploads/
 
 # Test outputs, cache, and coverage
 .pytest_cache/

@@ -286,5 +286,48 @@
 
 ### Git
 - Branch: `feature/dhanush-ai-backend`
+- Merged PRs: PR #9, PR #10
+
+---
+
+## Date: 2026-12-04
+
+### Work completed
+- **VisDrone2019-MOT Dataset Conversion & Colab GPU Training**:
+  - Added `ingest_visdrone_mot_split()` and `prepare_visdrone_mot_yolo_zip()` in `ai/src/dataset_utils.py` to sample sequence-level VisDrone-MOT annotations into 6-class YOLO format with negative background suppression.
+  - Completed fine-tuning on Google Colab Tesla T4 GPU (early stopped at 23/50 epochs, best checkpoint epoch 13) using `VisDrone2019-MOT-train` (`2,446` frames) and `VisDrone2019-MOT-val` (`288` frames + background negatives).
+  - Placed trained weights at `ai/models/gate_yolov8n.pt` (gitignored, 6.5 MB); verified automatic backend loading (`custom_6_class: True`).
+  - Evaluated `gate_yolov8n.pt` on unseen `VisDrone2019-MOT-test-dev` (`668` frames, `31,151` objects): Precision `0.4211`, Recall `0.3499`, mAP@50 `0.3270`, mAP@50-95 `0.1601` (`car` mAP@50 `0.742`).
+  - Recorded observed metrics in `ai/experiments/experiment_log.md` and `ai/evaluation/results.csv`.
+- **Video Upload Feature & Dashboard Cleanup**:
+  - Added `POST /api/camera/upload` in `backend/app/api/camera.py` (accepts `.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`), saving uploaded test videos to `uploads/videos/` (gitignored) and starting monitoring on them immediately.
+  - Gated `_detect_synthetic_fallback()` in `ai/src/inference.py` so real cameras and uploaded videos never show contour-fallback false boxes on empty frames.
+  - Added **Upload video** button and file picker in `frontend/src/App.jsx`, `uploadVideo()` in `frontend/src/hooks/useMonitoring.js`, and `uploadFormData()` in `frontend/src/services/api.js`.
+  - Removed the `Synthetic Simulation` option from the Live Monitoring source dropdown and replaced personal profile references (`Amith Gowda` / `Amith` / `AG`) with general operator labels (`Gate Operator` / `GO`).
+
+### Files created/modified
+- `.gitignore`
+- `ai/src/dataset_utils.py`
+- `ai/src/inference.py`
+- `ai/experiments/experiment_log.md`
+- `ai/evaluation/results.csv`
+- `backend/app/api/camera.py`
+- `frontend/src/App.jsx`
+- `frontend/src/hooks/useMonitoring.js`
+- `frontend/src/services/api.js`
+- `frontend/src/services/api.test.js`
+- `frontend/src/styles/global.css`
+- `tests/unit/test_api_endpoints.py`
+- `tests/unit/test_dataset_generator.py`
+- `logs/team/dhanush.md`
+
+### Tests performed
+- `pytest tests/ -v`: 46 passed (all backend unit & integration tests passing).
+- `npm test --prefix frontend`: 9 passed.
+- `npm run build --prefix frontend`: production Vite build succeeded.
+
+### Git
+- Branch: `feature/dhanush-ai-backend`
+
 
 
