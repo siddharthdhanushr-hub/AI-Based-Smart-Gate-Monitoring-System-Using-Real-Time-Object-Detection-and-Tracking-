@@ -41,6 +41,32 @@ def test_camera_source_switch(client: TestClient):
     assert data["source_value"] == "sample_video.mp4"
 
 
+def test_camera_video_upload_endpoint(client: TestClient, tmp_path, monkeypatch):
+    import backend.app.api.camera as camera_api
+
+    monkeypatch.setattr(camera_api, "UPLOAD_DIR", str(tmp_path))
+
+    # Reject invalid extension
+    bad_resp = client.post(
+        "/api/camera/upload",
+        files={"file": ("notes.txt", b"not a video", "text/plain")},
+    )
+    assert bad_resp.status_code == 400
+
+    # Accept valid mp4 upload and start monitoring
+    ok_resp = client.post(
+        "/api/camera/upload",
+        files={"file": ("gate test.mp4", b"fake-mp4-bytes", "video/mp4")},
+    )
+    assert ok_resp.status_code == 200
+    data = ok_resp.json()
+    assert data["status"] == "success"
+    assert data["source_type"] == "file"
+    assert data["source_value"].endswith("gate_test.mp4")
+
+    client.post("/api/camera/stop")
+
+
 def test_monitoring_stats_endpoint(client: TestClient, monkeypatch):
     monkeypatch.setattr(monitoring_processor, "is_running", False)
     response = client.get("/api/monitoring/stats")

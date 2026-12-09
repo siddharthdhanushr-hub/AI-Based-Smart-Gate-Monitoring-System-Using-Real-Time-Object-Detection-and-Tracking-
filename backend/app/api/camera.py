@@ -1,9 +1,12 @@
 """
-Camera control API routes: Start, Stop, and Switch Source.
+Camera control API routes: Start, Stop, Switch Source, and Video Upload.
 """
 
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, Depends
+import os
+import re
+import shutil
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from backend.app.schemas.camera import (
     CameraStartRequest,
     CameraStartResponse,
@@ -15,6 +18,9 @@ from backend.app.services.event_processor import monitoring_processor
 from backend.app.services.camera_service import camera_service
 
 router = APIRouter(prefix="/camera", tags=["Camera Controls"])
+
+UPLOAD_DIR = os.path.join("uploads", "videos")
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".webm"}
 
 
 @router.post("/start", response_model=CameraStartResponse)
@@ -72,3 +78,40 @@ async def switch_camera_source(request: CameraSourceSwitchRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to switch camera source: {str(e)}")
+
+
+@router.post("/upload", response_model=CameraSourceResponse)
+async def upload_camera_video(file: UploadFile = File(...)):
+    """Uploads a video file and switches active monitoring to it."""
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="A video filename is required.")
+
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_VIDEO_EXTENSIONS))}"
+        )
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(file.filename))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    saved_path = os.path.join(UPLOAD_DIR, f"{stamp}_{safe_name}").replace("\\", "/")
+
+    try:
+        with open(saved_path, "wb") as out_f:
+            shutil.copyfileobj(file.file, out_f)
+    finally:
+        await file.close()
+
+    try:
+        camera_service.switch_source("file", saved_path)
+        await monitoring_processor.start()
+        return CameraSourceResponse(
+            status="success",
+            source_type="file",
+            source_value=saved_path,
+            message=f"Uploaded and monitoring {safe_name}"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start monitoring uploaded video: {str(e)}")

@@ -136,7 +136,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .panel-heading p, .settings-title p { margin: 0; color: #98a1ae; font-size: 9px; }
 .panel-heading-spread { align-items: center; }
 .select-button { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border: 1px solid #e9edf2; border-radius: 5px; color: #697587; background: #fff; font-size: 9px; }
-.select-button select { max-width: 90px; padding: 0; appearance: none; border: 0; outline: 0; color: inherit; background: transparent; font-size: inherit; cursor: pointer; }
+.select-button select { max-width: 170px; padding: 0; appearance: none; border: 0; outline: 0; color: inherit; background: transparent; font-size: inherit; cursor: pointer; }
 .live-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 4px; font-size: 8px; font-weight: 700; letter-spacing: .55px; }
 .live-badge > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .live-badge.live { color: #159263; background: #e8f7f0; }

@@ -24,13 +24,13 @@ export function getMonitoringWebSocketUrl() {
   return url.toString()
 }
 
-export async function requestJson(path, { signal, ...options } = {}) {
+async function performFetch(path, { signal, timeoutMs = requestTimeoutMs, ...options } = {}) {
   if (!path) {
     throw new Error('A backend endpoint path is required.')
   }
 
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), requestTimeoutMs)
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   const abortRequest = () => controller.abort(signal.reason)
   if (signal?.aborted) abortRequest()
   else signal?.addEventListener('abort', abortRequest, { once: true })
@@ -39,11 +39,6 @@ export async function requestJson(path, { signal, ...options } = {}) {
     const response = await fetch(new URL(path, `${apiBaseUrl}/`), {
       ...options,
       signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        ...options.headers,
-      },
     })
 
     const body = await response.text()
@@ -59,11 +54,35 @@ export async function requestJson(path, { signal, ...options } = {}) {
     }
   } catch (error) {
     if (controller.signal.aborted && !signal?.aborted) {
-      throw new Error(`Backend request timed out after ${requestTimeoutMs / 1000} seconds.`)
+      throw new Error(`Backend request timed out after ${timeoutMs / 1000} seconds.`)
     }
     throw error
   } finally {
     window.clearTimeout(timeout)
     signal?.removeEventListener('abort', abortRequest)
   }
+}
+
+export async function requestJson(path, { signal, ...options } = {}) {
+  return performFetch(path, {
+    ...options,
+    signal,
+    headers: {
+      Accept: 'application/json',
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers,
+    },
+  })
+}
+
+export async function uploadFormData(path, formData, { signal } = {}) {
+  return performFetch(path, {
+    method: 'POST',
+    body: formData,
+    signal,
+    timeoutMs: 60000,
+    headers: {
+      Accept: 'application/json',
+    },
+  })
 }

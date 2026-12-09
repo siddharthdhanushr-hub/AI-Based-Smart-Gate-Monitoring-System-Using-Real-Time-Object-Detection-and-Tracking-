@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { demoAlerts, demoAnalytics, demoEvents, demoSummary } from '../data/demoData'
-import { apiBaseUrl, getCameraStreamUrl, getMonitoringWebSocketUrl, requestJson } from '../services/api'
+import { apiBaseUrl, getCameraStreamUrl, getMonitoringWebSocketUrl, requestJson, uploadFormData } from '../services/api'
 import {
   fetchMonitoringEventsPage,
   fetchMonitoringData,
@@ -36,6 +36,8 @@ export function useMonitoring() {
   const [cameraAction, setCameraAction] = useState(null)
   const [cameraError, setCameraError] = useState('')
   const [selectedSource, setSelectedSource] = useState(import.meta.env.VITE_CAMERA_SOURCE || 'ai/dataset/sample_gate.mp4')
+  const [uploadedSources, setUploadedSources] = useState([])
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false)
   const realtimeEventIds = useRef(new Set())
 
   const refresh = useCallback(async (signal, { showLoading = true } = {}) => {
@@ -227,6 +229,35 @@ export function useMonitoring() {
     }
   }, [refresh])
 
+  const uploadVideo = useCallback(async (file) => {
+    if (!file) return
+    setIsUploadingVideo(true)
+    setCameraAction('uploading')
+    setCameraError('')
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const result = await uploadFormData('/api/camera/upload', formData)
+      if (result?.status !== 'success' || !result.source_value) {
+        throw new Error(result?.message || 'Failed to upload video file.')
+      }
+
+      setUploadedSources((current) => {
+        const next = current.filter((item) => item.value !== result.source_value)
+        return [{ label: `Uploaded: ${file.name}`, value: result.source_value }, ...next]
+      })
+      setSelectedSource(result.source_value)
+      setCameraConnected(false)
+      await refresh()
+      setIsActive(true)
+    } catch (error) {
+      setCameraError(`Could not upload video: ${messageOf(error)}`)
+    } finally {
+      setIsUploadingVideo(false)
+      setCameraAction(null)
+    }
+  }, [refresh])
+
   const stopMonitoring = useCallback(async () => {
     setCameraAction('stopping')
     setCameraError('')
@@ -274,6 +305,9 @@ export function useMonitoring() {
     refresh,
     selectedSource,
     setSelectedSource,
+    uploadedSources,
+    isUploadingVideo,
+    uploadVideo,
     switchSource,
     cameraAction,
     cameraError,

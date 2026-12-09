@@ -11,9 +11,43 @@ import yaml
 from ai.src.dataset_utils import (
     download_and_prepare_gdrive_dataset,
     ingest_extracted_split,
+    ingest_visdrone_mot_split,
     prepare_colab_surveillance_dataset,
     validate_yolo_labels,
 )
+
+
+def test_ingest_visdrone_mot_split():
+    import cv2
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as mot_dir, tempfile.TemporaryDirectory() as out_dir:
+        seq_dir = os.path.join(mot_dir, "sequences", "uav_test_01")
+        ann_dir = os.path.join(mot_dir, "annotations")
+        os.makedirs(seq_dir)
+        os.makedirs(ann_dir)
+
+        for idx in range(1, 7):
+            cv2.imwrite(os.path.join(seq_dir, f"{idx:07d}.jpg"), np.zeros((100, 200, 3), dtype=np.uint8))
+
+        # VisDrone-MOT lines: frame,target_id,left,top,w,h,score,cat,trunc,occ
+        with open(os.path.join(ann_dir, "uav_test_01.txt"), "w", encoding="utf-8") as f:
+            f.write("1,0,20,10,40,60,1,4,0,0\n")   # frame 1: car -> 2
+            f.write("1,1,50,10,20,30,0,0,0,0\n")   # ignored (score=0)
+            f.write("4,2,80,20,40,50,1,1,0,0\n")   # frame 4: pedestrian -> 0
+
+        out_imgs = os.path.join(out_dir, "images")
+        out_lbls = os.path.join(out_dir, "labels")
+        stats = ingest_visdrone_mot_split(mot_dir, out_imgs, out_lbls, frame_stride=3)
+
+        assert stats["sequences_processed"] == 1
+        assert stats["images_copied"] == 2  # frames 1 and 4 (positions 0 and 3)
+        assert stats["boxes_written"] == 2
+
+        val_stats = validate_yolo_labels(out_imgs, out_lbls, num_classes=6)
+        assert val_stats["corrupted_labels"] == 0
+        assert val_stats["boxes_per_class"][2] == 1
+        assert val_stats["boxes_per_class"][0] == 1
 
 
 def test_download_fallback_when_gdrive_quota_fails(monkeypatch):

@@ -1,3 +1,4 @@
 experiment_id,model_name,dataset_version,precision,recall,map50,map50_95,inference_time_ms,fps,status
 EXP-001,yolov8n-baseline,COCO-pretrained,TBD,TBD,TBD,TBD,TBD,TBD,PLANNED_COLAB
-EXP-002,yolov8n-custom-v1,Gate-Dataset-v1,TBD,TBD,TBD,TBD,TBD,TBD,PENDING_DATASET
+EXP-002-VAL,yolov8n-custom-gate,VisDrone2019-MOT-val-stride10,0.456,0.335,0.325,0.163,1.9,N/A,COMPLETED_COLAB
+EXP-002-TEST,yolov8n-custom-gate,VisDrone2019-MOT-testdev-stride10,0.4211,0.3499,0.3270,0.1601,3.4,N/A,COMPLETED_COLAB
