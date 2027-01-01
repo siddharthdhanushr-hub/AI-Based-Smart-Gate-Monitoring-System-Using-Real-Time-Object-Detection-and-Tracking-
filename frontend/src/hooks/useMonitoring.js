@@ -38,6 +38,13 @@ export function useMonitoring() {
   const [selectedSource, setSelectedSource] = useState(import.meta.env.VITE_CAMERA_SOURCE || 'ai/dataset/sample_gate.mp4')
   const [uploadedSources, setUploadedSources] = useState([])
   const [isUploadingVideo, setIsUploadingVideo] = useState(false)
+  const [gateLine, setGateLine] = useState({
+    orientation: 'horizontal',
+    position_pct: 50,
+    span_start_pct: 5,
+    span_end_pct: 95,
+    flip_direction: false,
+  })
   const realtimeEventIds = useRef(new Set())
 
   const refresh = useCallback(async (signal, { showLoading = true } = {}) => {
@@ -229,6 +236,35 @@ export function useMonitoring() {
     }
   }, [refresh])
 
+  const updateGateLine = useCallback(async (patch) => {
+    const nextConfig = { ...gateLine, ...patch }
+    setGateLine(nextConfig)
+    if (isDemo) return
+    try {
+      const result = await requestJson('/api/camera/gate-line', {
+        method: 'POST',
+        body: JSON.stringify({
+          orientation: nextConfig.orientation,
+          position_pct: nextConfig.position_pct,
+          span_start_pct: nextConfig.span_start_pct,
+          span_end_pct: nextConfig.span_end_pct,
+          flip_direction: nextConfig.flip_direction,
+        }),
+      })
+      if (result?.status === 'success') {
+        setGateLine({
+          orientation: result.orientation,
+          position_pct: result.position_pct,
+          span_start_pct: result.span_start_pct,
+          span_end_pct: result.span_end_pct,
+          flip_direction: result.flip_direction,
+        })
+      }
+    } catch (error) {
+      setCameraError(`Could not update gate line: ${messageOf(error)}`)
+    }
+  }, [gateLine])
+
   const uploadVideo = useCallback(async (file) => {
     if (!file) return
     setIsUploadingVideo(true)
@@ -284,6 +320,23 @@ export function useMonitoring() {
     return isDemo ? '' : getCameraStreamUrl()
   }, [])
 
+  useEffect(() => {
+    if (isDemo) return
+    requestJson('/api/camera/gate-line')
+      .then((res) => {
+        if (res?.status === 'success') {
+          setGateLine({
+            orientation: res.orientation,
+            position_pct: res.position_pct,
+            span_start_pct: res.span_start_pct,
+            span_end_pct: res.span_end_pct,
+            flip_direction: res.flip_direction,
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
+
   return {
     isDemo,
     summary,
@@ -308,6 +361,8 @@ export function useMonitoring() {
     uploadedSources,
     isUploadingVideo,
     uploadVideo,
+    gateLine,
+    updateGateLine,
     switchSource,
     cameraAction,
     cameraError,

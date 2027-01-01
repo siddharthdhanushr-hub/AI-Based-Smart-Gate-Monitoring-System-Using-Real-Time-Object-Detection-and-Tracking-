@@ -235,12 +235,27 @@ class DeepSortTracker:
             cost_matrix = np.zeros((len(self.tracks), len(detections)), dtype=np.float64)
             for i, track in enumerate(self.tracks):
                 track_box = track.to_tlbr()
+                tx = 0.5 * (track_box[0] + track_box[2])
+                ty = 0.5 * (track_box[1] + track_box[3])
+                tw = max(1.0, float(track_box[2] - track_box[0]))
+                th = max(1.0, float(track_box[3] - track_box[1]))
                 for j, det in enumerate(detections):
                     det_box = det["bbox"]
                     iou = compute_iou(track_box, det_box)
-                    # Penalize class mismatch if classes differ
-                    class_penalty = 0.0 if track.class_id == det.get("class_id", track.class_id) else 0.5
-                    cost_matrix[i, j] = (1.0 - iou) + class_penalty
+                    same_class = track.class_id == det.get("class_id", track.class_id)
+                    class_penalty = 0.0 if same_class else 0.5
+                    cost = (1.0 - iou) + class_penalty
+                    # Motion fallback when fast vehicles move faster than box overlap on CPU
+                    if iou == 0.0 and same_class:
+                        dx = 0.5 * (det_box[0] + det_box[2]) - tx
+                        dy = 0.5 * (det_box[1] + det_box[3]) - ty
+                        dist = float(np.hypot(dx, dy))
+                        dw = max(1.0, float(det_box[2] - det_box[0]))
+                        dh = max(1.0, float(det_box[3] - det_box[1]))
+                        max_step = max(140.0, 2.0 * max(tw, th, dw, dh))
+                        if dist <= max_step:
+                            cost = min(cost, 0.40 + 0.28 * (dist / max_step))
+                    cost_matrix[i, j] = cost
 
             matched, unmatched_tracks, unmatched_dets = linear_assignment(
                 cost_matrix, thresh=self.max_iou_distance

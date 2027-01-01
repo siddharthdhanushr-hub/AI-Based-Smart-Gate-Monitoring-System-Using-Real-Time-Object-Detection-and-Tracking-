@@ -38,6 +38,16 @@ CLASS_CONFIDENCE_THRESHOLDS = {
     "truck": 0.65
 }
 
+# Tuned thresholds for custom gate-trained weights (calibrated with negative background samples)
+CUSTOM_CLASS_CONFIDENCE_THRESHOLDS = {
+    "person": 0.35,
+    "bicycle": 0.35,
+    "motorcycle": 0.35,
+    "car": 0.35,
+    "bus": 0.45,
+    "truck": 0.45
+}
+
 
 class ModelLoader:
     """Loads YOLOv8 models safely with device and path validation."""
@@ -169,9 +179,10 @@ class GateObjectDetector:
 
         if self.model is not None:
             h, w = frame.shape[:2]
+            predict_conf = min(self.conf, 0.35) if self.is_custom_gate_model else self.conf
             results = self.model.predict(
                 source=frame,
-                conf=self.conf,
+                conf=predict_conf,
                 iou=self.iou,
                 device=self.device,
                 verbose=False
@@ -202,8 +213,9 @@ class GateObjectDetector:
                     else:
                         continue
 
-                    # Filter by class-specific threshold to suppress indoor/clutter false positives
-                    min_conf = CLASS_CONFIDENCE_THRESHOLDS.get(class_name, self.conf)
+                    # Filter by class-specific threshold
+                    thresholds = CUSTOM_CLASS_CONFIDENCE_THRESHOLDS if self.is_custom_gate_model else CLASS_CONFIDENCE_THRESHOLDS
+                    min_conf = thresholds.get(class_name, self.conf)
                     if conf_val < min_conf:
                         continue
 
@@ -211,9 +223,8 @@ class GateObjectDetector:
                     bh = max(1, y2 - y1)
                     aspect_ratio = float(bw) / float(bh)
 
-                    # Plausibility check: Road vehicles (bus, truck) are horizontal objects,
-                    # not vertical ceiling fixtures or narrow vertical shadows (e.g. ceiling fans)
-                    if class_name in ("bus", "truck") and aspect_ratio < 0.65:
+                    # Plausibility check for generic COCO weights to reject vertical ceiling fixtures
+                    if not self.is_custom_gate_model and class_name in ("bus", "truck") and aspect_ratio < 0.65:
                         continue
 
                     cx = (x1 + x2) // 2
@@ -250,17 +261,29 @@ class GateObjectDetector:
         import cv2
 
         annotated = frame.copy()
+        fh, fw = annotated.shape[:2]
+        scale = max(1.0, min(fw, fh) / 720.0)
+        line_thick = max(2, int(round(3 * scale)))
+        dot_radius = max(4, int(round(5 * scale)))
+        gate_font = round(0.65 * scale, 2)
+        box_thick = max(2, int(round(2 * scale)))
+        lbl_font = round(0.55 * scale, 2)
+        lbl_pad = max(18, int(round(24 * scale)))
 
         # Draw gate line if provided
         if gate_line:
             p1, p2 = gate_line
-            cv2.line(annotated, p1, p2, (0, 0, 255), 3)  # Red line
-            cv2.circle(annotated, p1, 5, (0, 255, 255), -1)
-            cv2.circle(annotated, p2, 5, (0, 255, 255), -1)
+            cv2.line(annotated, p1, p2, (0, 0, 255), line_thick)  # Red line
+            cv2.circle(annotated, p1, dot_radius, (0, 255, 255), -1)
+            cv2.circle(annotated, p2, dot_radius, (0, 255, 255), -1)
+            anchor_x = min(p1[0], p2[0])
+            anchor_y = min(p1[1], p2[1])
+            text_x = min(fw - int(170 * scale), anchor_x + int(10 * scale))
+            text_y = max(lbl_pad, anchor_y - int(10 * scale)) if abs(p1[1] - p2[1]) < 10 else max(lbl_pad, anchor_y + int(22 * scale))
             cv2.putText(
                 annotated, "GATE LINE",
-                (p1[0] + 10, p1[1] - 10),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2
+                (max(6, text_x), min(fh - 8, text_y)),
+                cv2.FONT_HERSHEY_SIMPLEX, gate_font, (0, 0, 255), max(2, int(round(2 * scale)))
             )
 
         # Draw detections / tracks
@@ -273,20 +296,22 @@ class GateObjectDetector:
 
             # Bounding box
             color = (0, 255, 0) if track_id != -1 else (255, 200, 0)
-            cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), color, box_thick)
 
             # Centroid point
-            cv2.circle(annotated, (cx, cy), 4, (0, 0, 255), -1)
+            cv2.circle(annotated, (cx, cy), dot_radius, (0, 0, 255), -1)
 
             # Label text
             id_str = f"#{track_id} " if track_id != -1 else ""
             label = f"{id_str}{class_name} {conf:.2f}"
-            t_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)[0]
-            cv2.rectangle(annotated, (x1, y1 - 20), (x1 + t_size[0], y1), color, -1)
+            lbl_thick = max(1, int(round(scale)))
+            t_size = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, lbl_font, lbl_thick)[0]
+            top_y = max(0, y1 - lbl_pad)
+            cv2.rectangle(annotated, (x1, top_y), (x1 + t_size[0] + 6, y1), color, -1)
             cv2.putText(
                 annotated, label,
-                (x1, y1 - 5),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1
+                (x1 + 3, max(12, y1 - max(4, int(round(6 * scale))))),
+                cv2.FONT_HERSHEY_SIMPLEX, lbl_font, (0, 0, 0), lbl_thick
             )
 
         return annotated

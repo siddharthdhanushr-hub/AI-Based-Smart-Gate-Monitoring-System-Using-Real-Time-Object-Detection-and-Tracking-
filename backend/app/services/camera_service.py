@@ -30,6 +30,17 @@ class CameraService:
         self.fps = 0.0
         self.frame_count = 0
         self.is_synthetic = False
+        self.source_epoch = 0
+        self.pace_to_consumer = False
+        self._frame_consumed = threading.Event()
+        self._frame_consumed.set()
+
+    def mark_frame_consumed(self) -> None:
+        """Signals capture loop that the latest video frame has been processed."""
+        self._frame_consumed.set()
+
+    def get_source_epoch(self) -> int:
+        return self.source_epoch
 
     def start(self, source: Optional[str] = None) -> bool:
         """Starts video ingestion thread."""
@@ -39,9 +50,13 @@ class CameraService:
 
             self.current_frame = None
             self.annotated_frame = None
+            self.source_epoch += 1
+            self._frame_consumed.set()
             if source is not None:
                 self.source_value = str(source)
-                self.source_type = "file" if (os_is_file := not source.isdigit()) else "webcam"
+                val_lower = self.source_value.strip().lower()
+                is_cam = val_lower.isdigit() or val_lower in ("phone_link", "phone", "link_to_windows")
+                self.source_type = "webcam" if is_cam else "file"
 
             self._open_capture()
             self.is_running = True
@@ -54,6 +69,7 @@ class CameraService:
         """Stops video ingestion."""
         with self.lock:
             self.is_running = False
+        self._frame_consumed.set()
 
         if self.worker_thread and self.worker_thread.is_alive():
             self.worker_thread.join(timeout=1.5)
@@ -77,8 +93,61 @@ class CameraService:
             return self.start(source_value)
         return True
 
+    def _resolve_phone_link_msmf_index(self) -> int:
+        """
+        Finds the Windows Media Foundation VideoCapture index matching
+        Link to Windows / Phone Link Virtual Camera (avoiding DirectShow OBS).
+        """
+        if os.name != "nt":
+            return 0
+        try:
+            import subprocess
+            ps_script = (
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | "
+                "Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 "
+                "-and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+                "$devClass = [Windows.Devices.Enumeration.DeviceClass, Windows.Devices.Enumeration, ContentType=WindowsRuntime]::VideoCapture; "
+                "$op = [Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType=WindowsRuntime]::FindAllAsync($devClass); "
+                "$task = $asTask.MakeGenericMethod([Windows.Devices.Enumeration.DeviceInformationCollection]).Invoke($null, @($op)); "
+                "$task.Wait(); "
+                "$i=0; foreach ($d in $task.Result) { Write-Output \"$i|$($d.Name)\"; $i++ }"
+            )
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                capture_output=True, text=True, timeout=4
+            )
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines():
+                    if "|" not in line:
+                        continue
+                    idx_str, name = line.split("|", 1)
+                    lname = name.lower()
+                    if any(k in lname for k in ("virtual camera", "phone", "oneplus", "iphone", "samsung", "pixel")):
+                        if "obs" not in lname:
+                            return int(idx_str.strip())
+        except Exception as e:
+            logger.debug(f"Could not enumerate Windows VideoCapture devices: {e}")
+        return 0
+
+    def _open_phone_link_capture(self) -> Optional[cv2.VideoCapture]:
+        """Opens Windows Media Foundation Phone Link Virtual Camera directly and keeps it open for phone approval."""
+        idx = self._resolve_phone_link_msmf_index()
+        logger.info(f"Opening Phone Link / Windows Virtual Camera on MSMF index {idx}")
+        cap: Optional[cv2.VideoCapture] = None
+        if hasattr(cv2, "CAP_MSMF") and os.name == "nt":
+            try:
+                cap = cv2.VideoCapture(idx, cv2.CAP_MSMF)
+            except TypeError:
+                cap = cv2.VideoCapture(idx)
+        if cap is None or not cap.isOpened():
+            if cap is not None:
+                cap.release()
+            cap = cv2.VideoCapture(idx)
+        return cap
+
     def _open_capture(self) -> None:
-        """Attempts to open physical/file source or falls back to synthetic frames."""
+        """Attempts to open physical/Phone Link/file source or falls back to synthetic frames."""
         self.is_synthetic = False
         try:
             val_str = str(self.source_value).strip().lower()
@@ -87,10 +156,15 @@ class CameraService:
                 self.cap = None
                 return
 
-            if self.source_value.isdigit():
-                idx = int(self.source_value)
+            if val_str in ("phone_link", "phone", "link_to_windows"):
+                self.source_type = "webcam"
+                self.cap = self._open_phone_link_capture()
+            elif val_str.isdigit():
+                idx = int(val_str)
+                self.source_type = "webcam"
                 self.cap = cv2.VideoCapture(idx)
             else:
+                self.source_type = "file"
                 video_path = self.source_value
                 if not os.path.isabs(video_path) and not os.path.exists(video_path):
                     candidate = os.path.join(os.getcwd(), video_path)
@@ -98,7 +172,7 @@ class CameraService:
                         video_path = candidate
                 self.cap = cv2.VideoCapture(video_path)
 
-            if not self.cap.isOpened():
+            if self.cap is None or not self.cap.isOpened():
                 logger.warning(f"Unable to open video source {self.source_value}. Falling back to synthetic stream.")
                 self.is_synthetic = True
                 self.cap = None
@@ -134,33 +208,51 @@ class CameraService:
     def _capture_loop(self) -> None:
         """Continuous background capture loop."""
         prev_time = time.time()
+        webcam_miss_count = 0
         while self.is_running:
             frame = None
             if not self.is_synthetic and self.cap is not None:
                 ret, raw = self.cap.read()
                 if ret:
+                    webcam_miss_count = 0
                     frame = raw
-                    # Check for dark frame or shutter block on physical webcam
+                    # Check for dark frame / awaiting Phone Link approval
                     if self.source_type == "webcam" and np.mean(raw) < 5.0:
+                        is_phone = str(self.source_value).strip().lower() in ("phone_link", "phone", "link_to_windows")
+                        title_msg = (
+                            "[!] WAITING FOR PHONE LINK CAMERA APPROVAL"
+                            if is_phone
+                            else "[!] CAMERA SHUTTER CLOSED / STREAM IDLE"
+                        )
+                        sub_msg = (
+                            "Tap the Link to Windows prompt on your phone to allow camera"
+                            if is_phone
+                            else "Open Phone Link or select Gate Video / Upload Video"
+                        )
                         cv2.rectangle(frame, (10, 10), (frame.shape[1] - 10, 75), (25, 25, 25), -1)
                         cv2.rectangle(frame, (10, 10), (frame.shape[1] - 10, 75), (0, 140, 255), 2)
                         cv2.putText(
-                            frame, "[!] WEBCAM PRIVACY SHUTTER CLOSED / PERMISSION BLOCKED",
+                            frame, title_msg,
                             (25, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 200, 255), 2
                         )
                         cv2.putText(
-                            frame, "Uncover camera or select Sample Gate Video in Dashboard",
+                            frame, sub_msg,
                             (25, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (220, 220, 220), 1
                         )
                 else:
-                    # If recorded video reached end, loop it
+                    # If recorded video reached end, loop it cleanly and signal a new epoch
                     if self.source_type == "file":
                         self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        self.source_epoch += 1
                         ret, raw = self.cap.read()
                         if ret:
                             frame = raw
                     else:
-                        logger.warning("Frame read failed. Switching to synthetic fallback.")
+                        webcam_miss_count += 1
+                        if webcam_miss_count < 30:
+                            time.sleep(0.05)
+                            continue
+                        logger.warning("Webcam/Phone Link stream lost after retries. Switching to synthetic fallback.")
                         self.is_synthetic = True
 
             if frame is None or self.is_synthetic:
@@ -177,6 +269,17 @@ class CameraService:
 
             with self.lock:
                 self.current_frame = frame
+
+            # Pace recorded video files so CPU inference does not skip fast vehicles past the gate line
+            if self.source_type == "file" and not self.is_synthetic and self.cap is not None:
+                if self.pace_to_consumer:
+                    self._frame_consumed.clear()
+                    self._frame_consumed.wait(timeout=0.35)
+                else:
+                    native_fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+                    if native_fps <= 1 or native_fps > 120:
+                        native_fps = 25.0
+                    time.sleep(1.0 / native_fps)
 
     def get_latest_frame(self) -> Optional[np.ndarray]:
         """Thread-safe retrieval of latest frame."""
