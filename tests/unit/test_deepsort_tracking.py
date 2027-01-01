@@ -220,6 +220,31 @@ def test_cv_contract_schema_compliance():
     assert item["center"] == [(item["bbox"][0] + item["bbox"][2]) // 2, item["bbox"][3]]
 
 
+def test_deepsort_fast_motion_centroid_fallback():
+    tracker = DeepSortTracker(n_init=1)
+    first = tracker.update([{
+        "track_id": -1,
+        "class_id": 2,
+        "class_name": "car",
+        "confidence": 0.85,
+        "bbox": [200, 100, 300, 180],
+        "center": [250, 180],
+    }])
+    tid = first[0]["track_id"]
+
+    # Car jumps forward with 0 IoU overlap between frames, within motion fallback radius
+    second = tracker.update([{
+        "track_id": -1,
+        "class_id": 2,
+        "class_name": "car",
+        "confidence": 0.86,
+        "bbox": [205, 195, 305, 275],
+        "center": [255, 275],
+    }])
+    assert len(second) == 1
+    assert second[0]["track_id"] == tid
+
+
 def test_detection_pipeline_with_deepsort():
     detector = GateObjectDetector(yolo_model=None)
     pipeline = DetectionPipeline(detector=detector, tracker=DeepSortTracker(n_init=1))

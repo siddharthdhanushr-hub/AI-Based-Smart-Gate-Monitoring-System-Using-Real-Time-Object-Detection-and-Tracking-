@@ -17,6 +17,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   Bell,
@@ -434,7 +435,7 @@ function LiveMonitoring({ monitoring }) {
                 value={monitoring.selectedSource || 'ai/dataset/sample_gate.mp4'}
                 onChange={(e) => {
                   const val = e.target.value
-                  const type = val === '0' ? 'webcam' : 'file'
+                  const type = val === 'phone_link' || /^\d+$/.test(val) ? 'webcam' : 'file'
                   monitoring.switchSource(type, val)
                 }}
                 disabled={cameraActionPending}
@@ -443,7 +444,7 @@ function LiveMonitoring({ monitoring }) {
                   <option key={src.value} value={src.value}>{src.label}</option>
                 ))}
                 <option value="ai/dataset/sample_gate.mp4">Gate Video (sample_gate.mp4)</option>
-                <option value="0">Physical Webcam (Device 0)</option>
+                <option value="phone_link">Phone Link Camera</option>
               </select>
               <ChevronDown size={14} />
             </label>
@@ -483,6 +484,98 @@ function LiveMonitoring({ monitoring }) {
           <h3 className="mini-section-title">Detection legend</h3>
           <div className="legend-row"><span className="detection-swatch person-swatch" />Person <span className="legend-note">Overlay if present</span></div>
           <div className="legend-row"><span className="detection-swatch vehicle-swatch" />Vehicle <span className="legend-note">Overlay if present</span></div>
+          {!monitoring.isDemo && (
+            <>
+              <div className="live-divider" />
+              <div className="gate-line-controls">
+                <div className="gate-line-header">
+                  <h3 className="mini-section-title">Virtual gate line</h3>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => monitoring.updateGateLine({
+                      orientation: 'horizontal',
+                      position_pct: 50,
+                      span_start_pct: 5,
+                      span_end_pct: 95,
+                      flip_direction: false,
+                    })}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="segmented-toggle" role="group" aria-label="Gate line orientation">
+                  <button
+                    type="button"
+                    className={monitoring.gateLine.orientation === 'horizontal' ? 'active' : ''}
+                    onClick={() => monitoring.updateGateLine({ orientation: 'horizontal' })}
+                  >
+                    Horizontal
+                  </button>
+                  <button
+                    type="button"
+                    className={monitoring.gateLine.orientation === 'vertical' ? 'active' : ''}
+                    onClick={() => monitoring.updateGateLine({ orientation: 'vertical' })}
+                  >
+                    Vertical
+                  </button>
+                </div>
+                <label className="slider-row">
+                  <span>
+                    {monitoring.gateLine.orientation === 'vertical' ? 'Horizontal offset (X)' : 'Vertical offset (Y)'}
+                    <strong>{Math.round(monitoring.gateLine.position_pct)}%</strong>
+                  </span>
+                  <input
+                    type="range"
+                    min="10"
+                    max="90"
+                    step="1"
+                    value={monitoring.gateLine.position_pct}
+                    onChange={(e) => monitoring.updateGateLine({ position_pct: Number(e.target.value) })}
+                  />
+                </label>
+                <div className="span-row">
+                  <label className="slider-row">
+                    <span>Start <strong>{Math.round(monitoring.gateLine.span_start_pct)}%</strong></span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="45"
+                      step="5"
+                      value={monitoring.gateLine.span_start_pct}
+                      onChange={(e) => monitoring.updateGateLine({ span_start_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label className="slider-row">
+                    <span>End <strong>{Math.round(monitoring.gateLine.span_end_pct)}%</strong></span>
+                    <input
+                      type="range"
+                      min="55"
+                      max="100"
+                      step="5"
+                      value={monitoring.gateLine.span_end_pct}
+                      onChange={(e) => monitoring.updateGateLine({ span_end_pct: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="button button-secondary gate-flip-button"
+                  onClick={() => monitoring.updateGateLine({ flip_direction: !monitoring.gateLine.flip_direction })}
+                >
+                  <ArrowLeftRight size={14} /> Flip Entry / Exit
+                </button>
+                <div className="direction-hint">
+                  Entry direction:{' '}
+                  <strong>
+                    {monitoring.gateLine.orientation === 'horizontal'
+                      ? (monitoring.gateLine.flip_direction ? 'Bottom → Top' : 'Top → Bottom')
+                      : (monitoring.gateLine.flip_direction ? 'Left → Right' : 'Right → Left')}
+                  </strong>
+                </div>
+              </div>
+            </>
+          )}
           <div className="info-note"><CircleHelp size={15} /> Bounding boxes and tracking labels are displayed only when included in the camera stream.</div>
         </section>
       </div>

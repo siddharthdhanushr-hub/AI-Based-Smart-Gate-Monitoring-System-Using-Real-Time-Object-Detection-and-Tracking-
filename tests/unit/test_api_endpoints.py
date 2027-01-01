@@ -112,3 +112,34 @@ def test_alerts_endpoint(client: TestClient):
     data = response.json()
     assert "total" in data
     assert "alerts" in data
+
+
+def test_dynamic_gate_line_config_endpoint(client: TestClient):
+    get_resp = client.get("/api/camera/gate-line")
+    assert get_resp.status_code == 200
+    assert get_resp.json()["orientation"] in ("horizontal", "vertical")
+
+    post_resp = client.post("/api/camera/gate-line", json={
+        "orientation": "vertical",
+        "position_pct": 40.0,
+        "span_start_pct": 10.0,
+        "span_end_pct": 90.0,
+        "flip_direction": True,
+    })
+    assert post_resp.status_code == 200
+    data = post_resp.json()
+    assert data["status"] == "success"
+    assert data["orientation"] == "vertical"
+    assert data["position_pct"] == 40.0
+    assert data["flip_direction"] is True
+    assert data["p1"][0] == data["p2"][0]
+    assert data["p1"][1] > data["p2"][1]  # flipped vertical line
+
+    # Reset back to centered horizontal default
+    client.post("/api/camera/gate-line", json={
+        "orientation": "horizontal",
+        "position_pct": 50.0,
+        "span_start_pct": 5.0,
+        "span_end_pct": 95.0,
+        "flip_direction": False,
+    })

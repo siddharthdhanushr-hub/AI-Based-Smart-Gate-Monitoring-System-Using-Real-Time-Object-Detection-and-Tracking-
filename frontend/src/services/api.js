@@ -80,7 +80,7 @@ export async function uploadFormData(path, formData, { signal } = {}) {
     method: 'POST',
     body: formData,
     signal,
-    timeoutMs: 60000,
+    timeoutMs: 180000,
     headers: {
       Accept: 'application/json',
     },

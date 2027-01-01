@@ -12,7 +12,9 @@ from backend.app.schemas.camera import (
     CameraStartResponse,
     CameraStopResponse,
     CameraSourceSwitchRequest,
-    CameraSourceResponse
+    CameraSourceResponse,
+    GateLineConfigRequest,
+    GateLineConfigResponse,
 )
 from backend.app.services.event_processor import monitoring_processor
 from backend.app.services.camera_service import camera_service
@@ -28,7 +30,9 @@ async def start_camera(request: CameraStartRequest = CameraStartRequest()):
     """Starts video ingestion and the monitoring processing loop."""
     try:
         if request.gate_line:
-            monitoring_processor.set_gate_line(request.gate_line.p1, request.gate_line.p2)
+            monitoring_processor.set_gate_line(request.gate_line.p1, request.gate_line.p2, is_custom=True)
+        else:
+            monitoring_processor.reset_auto_gate_line()
 
         if request.source:
             camera_service.source_value = request.source
@@ -67,6 +71,7 @@ async def switch_camera_source(request: CameraSourceSwitchRequest):
         success = camera_service.switch_source(request.source_type, request.source_value)
         if not success:
             raise HTTPException(status_code=400, detail="Could not initialize requested video source")
+        monitoring_processor.reset_auto_gate_line()
 
         return CameraSourceResponse(
             status="success",
@@ -100,12 +105,17 @@ async def upload_camera_video(file: UploadFile = File(...)):
 
     try:
         with open(saved_path, "wb") as out_f:
-            shutil.copyfileobj(file.file, out_f)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_f.write(chunk)
     finally:
         await file.close()
 
     try:
         camera_service.switch_source("file", saved_path)
+        monitoring_processor.reset_auto_gate_line()
         await monitoring_processor.start()
         return CameraSourceResponse(
             status="success",
@@ -115,3 +125,23 @@ async def upload_camera_video(file: UploadFile = File(...)):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to start monitoring uploaded video: {str(e)}")
+
+
+@router.get("/gate-line", response_model=GateLineConfigResponse)
+async def get_gate_line():
+    """Returns current virtual gate-line configuration and pixel endpoints."""
+    cfg = monitoring_processor.get_gate_line_config()
+    return GateLineConfigResponse(status="success", **cfg)
+
+
+@router.post("/gate-line", response_model=GateLineConfigResponse)
+async def update_gate_line(request: GateLineConfigRequest):
+    """Dynamically updates gate line orientation, position, span, and direction."""
+    cfg = monitoring_processor.configure_gate_line(
+        orientation=request.orientation,
+        position_pct=request.position_pct,
+        span_start_pct=request.span_start_pct,
+        span_end_pct=request.span_end_pct,
+        flip_direction=request.flip_direction,
+    )
+    return GateLineConfigResponse(status="success", **cfg)

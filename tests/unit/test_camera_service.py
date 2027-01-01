@@ -42,3 +42,27 @@ def test_mjpeg_stream_uses_raw_frame_until_annotation_is_available():
     assert frame[8, 8, 2] > 200
     assert frame[8, 8, 0] < 50
     assert frame[8, 8, 1] < 50
+
+
+def test_phone_link_prefers_active_non_dark_camera(monkeypatch):
+    captured = {}
+
+    class FakeCap:
+        def __init__(self, idx, api=None):
+            self.idx = idx
+            self.api = api
+        def isOpened(self):
+            return self.idx == 0
+        def release(self):
+            pass
+
+    monkeypatch.setattr(CameraService, "_resolve_phone_link_msmf_index", lambda self: 0)
+    monkeypatch.setattr(cv2, "VideoCapture", lambda idx, api=None: captured.setdefault("cap", FakeCap(idx, api)))
+    service = CameraService()
+    service.source_value = "phone_link"
+    service._open_capture()
+
+    assert service.is_synthetic is False
+    assert service.source_type == "webcam"
+    assert service.cap is not None
+    assert service.cap.idx == 0

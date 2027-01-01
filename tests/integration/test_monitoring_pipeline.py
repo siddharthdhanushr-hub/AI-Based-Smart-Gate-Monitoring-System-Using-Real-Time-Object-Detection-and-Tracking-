@@ -93,3 +93,18 @@ async def test_monitoring_processor_publishes_annotated_frames(monkeypatch):
     await processor._processing_loop()
 
     assert np.array_equal(camera_service.get_latest_stream_frame(), annotated_frame)
+
+
+def test_gate_line_auto_centers_across_resolutions():
+    processor = monitoring_processor
+    processor.reset_auto_gate_line()
+
+    frame_4k = np.zeros((2160, 3840, 3), dtype=np.uint8)
+    processor._sync_gate_line_to_frame(frame_4k)
+    assert processor.gate_line == ((192, 1080), (3648, 1080))
+
+    frame_1080p = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    processor._sync_gate_line_to_frame(frame_1080p)
+    assert processor.gate_line == ((96, 540), (1824, 540))
+
+    processor.reset_auto_gate_line()
